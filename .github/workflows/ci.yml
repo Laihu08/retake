@@ -1,0 +1,32 @@
+name: CI
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.12", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip wheel --no-deps -w dist .
+      - run: |
+          python -m venv "${RUNNER_TEMP}/retake-clean"
+          . "${RUNNER_TEMP}/retake-clean/bin/activate"
+          set -- dist/*.whl
+          wheel=$1
+          python -m pip install "${wheel}[dev]"
+          mkdir -p "${RUNNER_TEMP}/retake-home"
+          export HOME="${RUNNER_TEMP}/retake-home"
+          python -m pytest
+          python examples/synthetic_demo.py

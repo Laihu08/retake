@@ -1,0 +1,45 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "agent-retake"
+dynamic = ["version"]
+description = "Inspect local coding-agent sessions and recover Git workspaces safely."
+readme = "README.md"
+requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+  "rich>=13.7",
+  "typer>=0.12",
+]
+
+[project.optional-dependencies]
+dev = [
+  "pytest>=8.0",
+]
+
+[project.urls]
+Repository = "https://github.com/Laihu08/retake"
+Issues = "https://github.com/Laihu08/retake/issues"
+
+[project.scripts]
+retake = "retake.cli:app"
+
+[tool.hatch.version]
+path = "src/retake/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/retake"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+  "/src", "/tests", "/examples", "/skills",
+  "/README.md", "/LICENSE", "/CONTRIBUTING.md", "/pyproject.toml",
+]
+exclude = ["**/__pycache__/**", "**/*.pyc", "**/*.db"]
+
+[tool.pytest.ini_options]
+addopts = "-q"
+testpaths = ["tests"]
