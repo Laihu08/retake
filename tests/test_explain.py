@@ -237,13 +237,14 @@ def test_parse_verdict_rejects_non_json_and_missing() -> None:
         parse_verdict('{"suspect_step": 3}', {3})
 
 
-def test_heuristic_points_at_call_of_first_error() -> None:
+def test_heuristic_points_at_call_of_last_error() -> None:
+    # Early errors are usually recovered from; the last one ends the run.
     steps = long_session(5, error_at={2, 4})
     verdict = heuristic_verdict(steps)
     assert verdict.source == "heuristic"
-    assert verdict.suspect_step == 5  # tool_call of pair 2
-    assert verdict.evidence_steps == [5, 6]
-    assert verdict.retake_from_step == 4
+    assert verdict.suspect_step == 9  # tool_call of pair 4
+    assert verdict.evidence_steps == [9, 10]
+    assert verdict.retake_from_step == 8
 
 
 def test_heuristic_without_errors_has_no_suspect() -> None:
@@ -371,7 +372,11 @@ def test_model_verdict_used_and_payload_shape() -> None:
     assert payload["stream"] is False
     assert payload["think"] is False
     assert payload["options"]["temperature"] == 0.1
-    assert payload["options"]["num_ctx"] >= 12_000
+    num_ctx = payload["options"]["num_ctx"]
+    prompt_chars = sum(len(m["content"]) for m in payload["messages"])
+    # Even at a pessimistic 3 chars/token the prompt plus a 1k answer fits.
+    assert num_ctx >= prompt_chars / 3 + 1_024
+    assert num_ctx <= explain.MAX_NUM_CTX
     assert payload["format"]["required"] == list(explain.VERDICT_SCHEMA["required"])
     assert payload["messages"][0]["role"] == "system"
     assert "!ERROR" in payload["messages"][1]["content"]
@@ -621,6 +626,170 @@ def test_cli_explain_unknown_session() -> None:
     result = runner.invoke(app, ["explain", "nope"])
     assert result.exit_code == 1
     assert "session not found" in result.output
+
+
+# --------------------------------------------------------------------------
+# Review round 4: decisive tail of long tool results, wider error signals,
+# bounded num_ctx
+# --------------------------------------------------------------------------
+
+REJECTION = "Error: tool call rejected: You've hit your usage limit. Try again later."
+
+
+def _codex_rejected_patch_session(tmp_path: Path) -> Path:
+    """Codex run: a long apply_patch whose echoed output ends in a rejection."""
+    patch_lines = "\n".join(f"+    value_{i} = compute_widget({i})  # synthetic" for i in range(200))
+    patch = f"*** Begin Patch\n*** Update File: src/widget.py\n@@\n{patch_lines}\n*** End Patch"
+    output = f"Applying patch:\n{patch}\n\n{REJECTION}"
+    assert len(output) > 6_000
+    records = [
+        {"type": "session_meta", "timestamp": "2026-01-01T00:00:00Z",
+         "payload": {"id": SESSION, "cwd": "/work/synthetic"}},
+        {"type": "response_item", "timestamp": "2026-01-01T00:00:01Z",
+         "payload": {"type": "message", "role": "user",
+                     "content": [{"type": "input_text", "text": "Refactor the widget module."}]}},
+        {"type": "response_item", "timestamp": "2026-01-01T00:00:02Z",
+         "payload": {"type": "custom_tool_call", "name": "apply_patch", "call_id": "p1",
+                     "input": patch}},
+        {"type": "response_item", "timestamp": "2026-01-01T00:00:03Z",
+         "payload": {"type": "custom_tool_call_output", "call_id": "p1", "output": output}},
+        {"type": "response_item", "timestamp": "2026-01-01T00:00:04Z",
+         "payload": {"type": "message", "role": "assistant",
+                     "content": [{"type": "output_text", "text": "Patch applied."}]}},
+    ]
+    path = tmp_path / "rollout-2026-01-01T00-00-00-rejected.jsonl"
+    path.write_text("\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8")
+    return path
+
+
+def test_long_rejected_patch_keeps_rejection_in_storage_pack_and_heuristic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from retake.parsers import SUMMARY_LIMIT, parse_codex
+
+    session = parse_codex(_codex_rejected_patch_session(tmp_path))
+    assert session is not None
+    result_step = next(s for s in session.steps if s.kind == "tool_result")
+    # Storage: head + tail within the cap; the rejection at the end survives.
+    assert len(result_step.summary) == SUMMARY_LIMIT
+    assert result_step.summary.startswith("Applying patch:")
+    assert result_step.summary.endswith("Try again later.")
+    assert "usage limit" in result_step.summary
+    assert "chars elided]" in result_step.summary
+    with Store() as store:
+        store.upsert_session(session)
+        rows = store.list_steps(session.id)
+
+    pack = build_evidence_pack(rows)
+    error_line = next(line for line in pack.lines if line.error)
+    assert error_line.kind == "tool_result"
+    assert "rejected: You've hit your usage limit" in error_line.text
+
+    verdict = heuristic_verdict(rows)
+    assert verdict.suspect_step == 1  # the apply_patch call
+    assert "usage limit" in verdict.what_went_wrong
+
+    monkeypatch.setattr(explain, "http_post_json", FakeTransport((0, OSError("refused"))))
+    cli = runner.invoke(app, ["explain", SESSION[:8], "--json"])
+    assert cli.exit_code == 0, cli.output
+    data = json.loads(cli.stdout)
+    assert data["suspect_step"] == 1
+    assert "usage limit" in data["what_went_wrong"]
+
+
+def test_reimport_replaces_head_only_summaries(tmp_path: Path) -> None:
+    """DBs from before head+tail clipping are fixed by re-running import."""
+    from retake.parsers import parse_codex
+
+    session = parse_codex(_codex_rejected_patch_session(tmp_path))
+    assert session is not None
+    with Store() as store:
+        store.upsert_session(session)
+        # Simulate an old database row: head-only summary, rejection lost.
+        store.connection.execute(
+            "UPDATE steps SET summary = substr(summary, 1, 500) WHERE session_id = ? AND kind = 'tool_result'",
+            (session.id,),
+        )
+        store.connection.commit()
+        assert not heuristic_verdict(store.list_steps(session.id)).evidence_steps
+        store.upsert_session(parse_codex(Path(session.source_path)))
+        rows = store.list_steps(session.id)
+    assert len(rows) == len(session.steps)
+    assert "usage limit" in heuristic_verdict(rows).what_went_wrong
+
+
+def test_summary_clip_keeps_head_and_larger_tail() -> None:
+    from retake.parsers import _one_line, clip_head_tail
+
+    text = "H" * 3_000 + "M" * 3_000 + "T" * 3_000
+    clipped = _one_line(text)
+    assert len(clipped) == 2_000
+    head, rest = clipped.split(" … [", 1)
+    count, tail = rest.split(" chars elided] … ", 1)
+    assert set(head) == {"H"} and 700 <= len(head) <= 850
+    assert set(tail) == {"T"} and 1_100 <= len(tail) <= 1_250
+    assert int(count) == len(text) - len(head) - len(tail)
+    assert _one_line("short") == "short"
+    # Tiny limits degrade to the tail, never crash or exceed the limit.
+    assert clip_head_tail("abcdefghij", 4) == "ghij"
+    assert clip_head_tail("abcdefghij", 0) == ""
+    for limit in (5, 20, 30, 40, 100):
+        clipped = clip_head_tail("x" * 500 + "END", limit)
+        assert len(clipped) <= limit
+        assert clipped.endswith("END")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Error: tool call rejected",
+        "request denied by sandbox policy",
+        "You've hit your usage limit.",
+        "429 rate limit exceeded",
+        "Rate-limited, retry later",
+        "insufficient quota",
+        "Permission denied (publickey)",
+        "open: permission to /etc refused",
+        "command timed out after 120s",
+        "Process exited with non-zero exit status",
+        "Traceback: see above",
+    ],
+)
+def test_refusal_and_limit_text_detected(text: str) -> None:
+    assert is_error_text(text)
+
+
+def test_non_error_tool_result_keeps_tail_in_pack() -> None:
+    steps = [
+        step(0, "user", "go"),
+        step(1, "tool_call", "cat log", tool="Bash", tool_use_id="a"),
+        step(2, "tool_result", "start " + "z" * 2_000 + " FINAL-STATUS-LINE",
+             tool="Bash", tool_use_id="a"),
+    ]
+    pack = build_evidence_pack(steps)
+    assert "FINAL-STATUS-LINE" in pack.lines[-1].text
+    assert "start" in pack.lines[-1].text
+
+
+def test_num_ctx_capped_and_budget_shrunk_to_fit() -> None:
+    steps = long_session(400, error_at={3, 200, 399}, filler=2_000)
+    transport = FakeTransport((200, {"content": json.dumps(GOOD)}))
+    result = run(steps, transport, budget_tokens=200_000)
+    num_ctx = transport.calls[0]["payload"]["options"]["num_ctx"]
+    assert num_ctx == explain.MAX_NUM_CTX
+    prompt_chars = len(explain.SYSTEM_PROMPT) + len(result.pack.text)
+    # The capped window still holds the whole prompt plus the headroom.
+    needed = prompt_chars / explain.CTX_CHARS_PER_TOKEN + explain.CONTEXT_HEADROOM_TOKENS
+    assert needed <= num_ctx
+    assert result.pack.elided > 0
+
+
+def test_num_ctx_small_for_small_session() -> None:
+    transport = FakeTransport((200, {"content": json.dumps(GOOD)}))
+    run(long_session(2), transport)
+    num_ctx = transport.calls[0]["payload"]["options"]["num_ctx"]
+    assert num_ctx % 1_024 == 0
+    assert explain.CONTEXT_HEADROOM_TOKENS < num_ctx <= 8_192
 
 
 def test_cli_heuristic_does_not_call_network(imported_session: str, monkeypatch):
