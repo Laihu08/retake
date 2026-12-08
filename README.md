@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/retake-banner.png" alt="A recovery worktree branches from an earlier Git checkpoint while the original workspace continues unchanged." width="100%">
+  <img src="https://raw.githubusercontent.com/Laihu08/retake/main/docs/assets/retake-banner.png" alt="A recovery worktree branches from an earlier Git checkpoint while the original workspace continues unchanged." width="100%">
 </p>
 
 <h1 align="center">Retake</h1>
@@ -24,10 +24,10 @@ Your original checkout stays untouched. Core commands need no GPU, API key, mode
 ## See it run
 
 <p align="center">
-  <img src="docs/assets/retake-terminal.png" alt="Retake compares two synthetic snapshots, then forks step 2. The recovered file reads hello world; the original still reads HELLO!" width="90%">
+  <img src="https://raw.githubusercontent.com/Laihu08/retake/main/docs/assets/retake-terminal.png" alt="Retake compares two synthetic snapshots, then forks step 2. The recovered file reads hello world; the original still reads HELLO!" width="90%">
 </p>
 
-Actual Retake v0.1.0 terminal output from a disposable Git repository. [Read the transcript and reproduce the result](docs/demo.md).
+Actual Retake terminal output from a disposable Git repository. [Read the transcript and reproduce the result](https://github.com/Laihu08/retake/blob/main/docs/demo.md).
 
 ---
 
@@ -56,9 +56,18 @@ retake fork SESSION STEP --dir ./recovered
 
 ## Two-minute setup
 
-Requires Python 3.11+ and Git. The release was tested locally on Ubuntu; see the [CI matrix](.github/workflows/ci.yml) for Linux and macOS coverage. Windows is unsupported.
+Requires Python 3.11+ and Git. The release was tested locally on Ubuntu; see the [CI matrix](https://github.com/Laihu08/retake/blob/main/.github/workflows/ci.yml) for Linux and macOS coverage. Windows is unsupported.
 
-Retake is not published to PyPI, so install it from the [public repository](https://github.com/Laihu08/retake) source:
+Install the CLI in its own environment with [pipx](https://pipx.pypa.io) or [uv](https://docs.astral.sh/uv/):
+
+```sh
+pipx install agent-retake        # or: uv tool install agent-retake
+retake --help
+```
+
+The PyPI package is `agent-retake`; the command is `retake`.
+
+To try the synthetic demo, install from source:
 
 ```sh
 git clone https://github.com/Laihu08/retake.git
@@ -194,7 +203,7 @@ Treat model conclusions as suggestions to verify. Context caps can omit evidence
 
 <br>
 
-[`skills/retake/SKILL.md`](skills/retake/SKILL.md) is an optional guide in [Agent Skills](https://agentskills.io/specification) format. It wraps the same CLI.
+[`skills/retake/SKILL.md`](https://github.com/Laihu08/retake/blob/main/skills/retake/SKILL.md) is an optional guide in [Agent Skills](https://agentskills.io/specification) format. It wraps the same CLI.
 
 To use it, add the containing `retake` folder to the skills directory your agent documents. The skill installs no hooks and does not require any particular provider. The CLI and `retake --help` remain the source of truth.
 
@@ -210,6 +219,6 @@ To use it, add the containing `retake` folder to the skills directory your agent
 
 ## License
 
-Retake is [MIT licensed](LICENSE). For local development, see [Contributing](CONTRIBUTING.md).
+Retake is [MIT licensed](https://github.com/Laihu08/retake/blob/main/LICENSE). For local development, see [Contributing](https://github.com/Laihu08/retake/blob/main/CONTRIBUTING.md).
 
 <sub>Layout inspiration: <a href="https://github.com/morluto/rea">rea</a> and <a href="https://github.com/invoke-ai/InvokeAI">InvokeAI</a>.</sub>
