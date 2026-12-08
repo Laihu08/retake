@@ -1,42 +1,45 @@
 # Reproduce the Retake demo
 
-The [README terminal capture](assets/retake-terminal.png) is actual output from Retake 0.1.0 on Ubuntu, using the repository's [synthetic Claude fixture](../tests/fixtures/claude/session.jsonl). The temporary root is displayed as `$DEMO` for readability; the short snapshot commit ID changes when you rerun it.
+The [README animation](assets/retake-demo.svg) is real output of the installed `retake` CLI, captured by [`tools/render_demo.py`](../tools/render_demo.py). It runs in a throwaway Git repository with a synthetic Claude Code session. It never reads your sessions, installs hooks, contacts a model, or writes to a real project.
 
-## Run it locally
+## The scenario
 
-1. Complete the [README setup](../README.md#two-minute-setup).
-2. From the repository root, with the virtual environment active, run:
+1. An agent is asked to "add retries with backoff to `fetch()`".
+2. Step 2: it writes a working retry loop, and the tests pass (step 4).
+3. Step 7: it rewrites `app.py` with a broken default argument.
+4. Step 9: it runs the tests, which fail with a `NameError`, and then reports "Done!".
 
-   ```sh
-   python examples/synthetic_demo.py
-   ```
+The PostToolUse hook (`retake snap record`) snapshots the workspace after each tool call, as it would in Claude Code.
 
-3. The [demo script](../examples/synthetic_demo.py) creates a disposable Git repository. It imports the fixture, inspects its timeline, records two snapshots, checks the diff, forks at step 2, and checks the recovered and original workspaces. It also runs the network-free explanation mode. The last line reports success if the checks pass.
-
-The script does not look at existing session history, install hooks, contact a model, or write to a real project. It removes its disposable workspace when it exits.
-
-## Captured terminal excerpt
-
-The capture is deliberately shortened: the synthetic snapshot setup, detailed timeline output, and offline explanation from the bundled demo are not shown. This is the same recovery scenario. Run the bundled script above, rather than pasting these excerpted commands into an existing project.
+## What Retake does
 
 ```text
-$ retake import --agent claude --path session.jsonl
-Imported 1 session(s); skipped 0; failed 0.
+$ retake explain 5e55a0de --heuristic
+  Suspect step: 7   confidence 0.35
+  What went wrong: Step 10: Bash failed after the file edit at step 7, which is
+  the likely cause: … NameError: name 'retry_backoff' is not defined
+Retake from the last good step with:
+  retake fork 5e55a0de-… 6
 
-$ retake diff claude-test-session 2 4 --stat
-greeting.txt | 2 +-
- 1 file changed, 1 insertion(+), 1 deletion(-)
+$ retake fork 5e55a0de 6 --dir ../api-fixed
+Snapshot: refs/retake/5e55a0de-…/1 (step 2, commit …)
+Worktree: ~/api-fixed
 
-$ retake fork claude-test-session 2 --dir ../recovered
-Snapshot: refs/retake/claude-test-session/1 (step 2, commit e7d9e380946b)
-Worktree: $DEMO/recovered
-Workspace only; no conversation copied or resumed.
-
-$ cat ../recovered/greeting.txt
-hello world
-
-$ cat greeting.txt
-HELLO!
+$ cd ../api-fixed && python test_app.py
+tests passed
 ```
 
-Step 2 recovered `hello world` in another [detached Git worktree](https://git-scm.com/docs/git-worktree). The later edit, `HELLO!`, stayed in the original workspace. No agent resumed.
+The failing test run only *revealed* the problem; the offline heuristic blames the file edit before it, so the fork restores the last good state instead of the broken one. The original checkout is untouched.
+
+## Run it yourself
+
+From a source checkout with Retake installed in the active environment:
+
+```sh
+python tools/render_demo.py --print   # print the full, unexcerpted transcript
+python tools/render_demo.py           # regenerate docs/assets/retake-demo.svg
+```
+
+The animation shortens the traceback and drops the evidence table; `--print` shows everything. Commit IDs differ per run.
+
+For a broader end-to-end check (import, log, show, snapshots, diff, fork, explain) run [`examples/synthetic_demo.py`](../examples/synthetic_demo.py).

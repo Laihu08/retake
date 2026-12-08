@@ -30,3 +30,4 @@ jobs:
           export HOME="${RUNNER_TEMP}/retake-home"
           python -m pytest
           python examples/synthetic_demo.py
+          python tools/render_demo.py --print > /dev/null

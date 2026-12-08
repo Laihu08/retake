@@ -601,8 +601,10 @@ def test_cli_explain_ollama_down_uses_heuristic(imported_session: str, monkeypat
     data = json.loads(result.stdout)
     assert data["source"] == "heuristic"
     assert data["model"] is None
-    assert data["suspect_step"] == 3  # the Bash call whose result FAILED
-    assert data["retake_from_step"] == 2
+    # pytest (step 3) only revealed the failure; the Edit at step 1 caused it.
+    assert data["suspect_step"] == 1
+    assert data["evidence_steps"] == [1, 3, 4]
+    assert data["retake_from_step"] == 0
     assert "ollama pull qwen3:14b" in result.stderr
 
 
@@ -803,3 +805,54 @@ def test_cli_heuristic_does_not_call_network(imported_session: str, monkeypatch)
     )
     assert result.exit_code == 0, result.output
     assert json.loads(result.stdout)["source"] == "heuristic"
+
+
+# ---------------------------------------------------------------- edit behind a failing check
+
+
+def _flow(*specs):
+    """specs: ("edit"|"check"|"ok"|"fail", tool_use_id); builds call/result steps."""
+    out, idx = [], 0
+    for what, uid in specs:
+        if what in {"edit", "check"}:
+            files = '["app.py"]' if what == "edit" else "[]"
+            tool = "Write" if what == "edit" else "Bash"
+            summary = "write app.py" if what == "edit" else '{"command": "pytest -q"}'
+            out.append({"idx": idx, "kind": "tool_call", "tool_name": tool, "tool_use_id": uid,
+                        "summary": summary, "files_touched": files})
+        else:
+            out.append({"idx": idx, "kind": "tool_result", "tool_name": None, "tool_use_id": uid,
+                        "summary": "ok" if what == "ok" else "FAILED test_app.py - Error",
+                        "files_touched": "[]", "is_error": what == "fail"})
+        idx += 1
+    return out
+
+
+def test_heuristic_blames_edit_behind_failing_check() -> None:
+    steps = _flow(("edit", "e1"), ("ok", "e1"), ("check", "c1"), ("fail", "c1"))
+    verdict = explain.heuristic_verdict(steps)
+    assert verdict.suspect_step == 0
+    assert verdict.retake_from_step == 0
+    assert verdict.evidence_steps == [0, 2, 3]
+    assert "after the file edit at step 0" in verdict.what_went_wrong
+
+
+def test_heuristic_keeps_check_when_it_passed_after_the_edit() -> None:
+    steps = _flow(("edit", "e1"), ("ok", "e1"), ("check", "c1"), ("ok", "c1"),
+                  ("check", "c2"), ("fail", "c2"))
+    verdict = explain.heuristic_verdict(steps)
+    assert verdict.suspect_step == 4  # the edit was already validated by the same check
+    assert verdict.retake_from_step == 3
+
+
+def test_heuristic_failing_edit_is_its_own_suspect() -> None:
+    steps = _flow(("edit", "e1"), ("ok", "e1"), ("edit", "e2"), ("fail", "e2"))
+    verdict = explain.heuristic_verdict(steps)
+    assert verdict.suspect_step == 2
+    assert verdict.retake_from_step == 1
+
+
+def test_heuristic_check_without_any_edit_blames_check() -> None:
+    steps = _flow(("check", "c1"), ("fail", "c1"))
+    verdict = explain.heuristic_verdict(steps)
+    assert verdict.suspect_step == 0 and verdict.retake_from_step == 0
