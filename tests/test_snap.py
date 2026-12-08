@@ -1060,3 +1060,86 @@ def test_hook_dedupes_unchanged_tree_through_cli(
     assert refs == ["refs/retake/dedupe-cli/1"]
     with Store() as store:
         assert [r["tool_use_id"] for r in store.list_snapshots("dedupe-cli")] == ["toolu_edit"]
+
+
+# ---------------------------------------------------------------- stdin guard
+
+
+def test_read_stdin_reads_pipe_to_eof(monkeypatch: pytest.MonkeyPatch) -> None:
+    from retake import cli
+
+    read_fd, write_fd = os.pipe()
+    os.write(write_fd, b'{"a": 1}')
+    os.close(write_fd)
+    with os.fdopen(read_fd, "r") as stream:
+        monkeypatch.setattr(cli.sys, "stdin", stream)
+        assert cli._read_stdin(1.0) == '{"a": 1}'
+
+
+def test_read_stdin_times_out_on_open_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
+    from retake import cli
+
+    read_fd, write_fd = os.pipe()
+    os.write(write_fd, b'{"partial":')
+    try:
+        with os.fdopen(read_fd, "r") as stream:
+            monkeypatch.setattr(cli.sys, "stdin", stream)
+            started = time.monotonic()
+            with pytest.raises(TimeoutError):
+                cli._read_stdin(0.3)
+            assert time.monotonic() - started < 2.0
+    finally:
+        os.close(write_fd)
+
+
+def test_snap_record_never_hangs_on_unclosed_stdin(tmp_path: Path) -> None:
+    exe = Path(sys.executable).with_name("retake")
+    env = {**os.environ, "RETAKE_HOME": str(tmp_path / "home")}
+    proc = subprocess.Popen([str(exe), "snap", "record"], stdin=subprocess.PIPE, env=env)
+    try:
+        proc.stdin.write(b'{"session_id": "x"')  # never closed
+        proc.stdin.flush()
+        assert proc.wait(timeout=15) == 0  # hook errors never block the agent
+    finally:
+        proc.kill()
+        proc.stdin.close()
+
+
+def test_time_column_is_local(monkeypatch: pytest.MonkeyPatch) -> None:
+    from retake import cli
+
+    if not hasattr(time, "tzset"):
+        pytest.skip("tzset unavailable")
+    monkeypatch.setenv("TZ", "Asia/Taipei")
+    time.tzset()
+    try:
+        assert cli._time("2026-01-02T00:00:05Z") == "08:00:05"
+        assert cli._time("2026-01-02T00:00:05+00:00") == "08:00:05"
+        assert cli._time("") == "-"
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_read_stdin_keeps_multibyte_split_across_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    from retake import cli
+
+    payload = ("x" * 65535 + "é—✓").encode("utf-8")  # 'é' straddles the 64 KiB read
+    read_fd, write_fd = os.pipe()
+    reads = [payload[:65536], payload[65536:], b""]
+    real_read = os.read
+
+    def fake_read(fd: int, n: int) -> bytes:
+        return reads.pop(0) if fd == read_fd else real_read(fd, n)
+
+    monkeypatch.setattr(cli.select, "select", lambda r, w, x, t: (r, [], []))
+    try:
+        with os.fdopen(read_fd, "r") as stream:
+            monkeypatch.setattr(cli.sys, "stdin", stream)
+            monkeypatch.setattr(cli.os, "read", fake_read)
+            text = cli._read_stdin(1.0)
+            monkeypatch.undo()
+        assert text == payload.decode("utf-8")
+        assert reads == []
+    finally:
+        os.close(write_fd)

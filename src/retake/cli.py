@@ -1,7 +1,10 @@
 from __future__ import annotations
 
 import json
+import os
+import select
 import sys
+import time
 from datetime import datetime, timezone
 from enum import Enum
 from pathlib import Path
@@ -37,6 +40,9 @@ from retake.snapshot import (
     uninstall_hook,
 )
 from retake.store import Store
+
+# Hook stdin must reach EOF within this many seconds or the snapshot is skipped.
+STDIN_TIMEOUT = 2.0
 
 
 class Agent(str, Enum):
@@ -88,11 +94,49 @@ def _truncate(value: str, limit: int) -> str:
 
 
 def _time(value: object) -> str:
+    """Stored times are UTC ISO strings; show them as local wall-clock time."""
     if not isinstance(value, str) or not value:
         return "-"
+    parsed = _timestamp(value)
+    if parsed is not None:
+        return parsed.astimezone().strftime("%H:%M:%S")
     if "T" in value:
         return value.split("T", 1)[1][:8]
     return value[:19]
+
+
+def _read_stdin(timeout: float) -> str:
+    """Read hook input until EOF, giving up after ``timeout`` seconds.
+
+    Claude Code writes the JSON and closes stdin, so EOF arrives at once. A
+    terminal, or a caller that never closes the pipe, must not hang the hook.
+    """
+    stream = sys.stdin
+    if stream is None:
+        return ""
+    try:
+        fd = stream.fileno()
+    except (AttributeError, OSError, ValueError):
+        return stream.read()  # in-memory stream (tests): cannot block
+    if os.isatty(fd):
+        return ""
+    deadline = time.monotonic() + timeout
+    chunks: list[bytes] = []
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"no EOF on hook stdin within {timeout:g}s")
+        try:
+            ready, _, _ = select.select([fd], [], [], remaining)
+        except (OSError, ValueError):
+            return b"".join(chunks).decode("utf-8", errors="replace") + stream.read()
+        if not ready:
+            continue
+        chunk = os.read(fd, 65536)
+        if not chunk:
+            break
+        chunks.append(chunk)
+    return b"".join(chunks).decode("utf-8", errors="replace")
 
 
 def _timestamp(value: object) -> datetime | None:
@@ -340,7 +384,7 @@ def snap_uninstall(
 def snap_record() -> None:
     """Record one Claude Code hook snapshot; errors never block the agent."""
     try:
-        raw_input = sys.stdin.read()
+        raw_input = _read_stdin(STDIN_TIMEOUT)
         if not raw_input.strip():
             return
         payload = json.loads(raw_input)

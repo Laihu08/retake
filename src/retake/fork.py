@@ -37,7 +37,7 @@ class BaseCommit:
 
     commit: str
     repo: Path
-    source: str  # "snapshot" | "reflog" | "snapshot-parent"
+    source: str  # "snapshot" | "reflog" | "snapshot-parent" | "commit-before-start"
     step: int | None = None  # step the snapshot is linked to (-1: before step 0)
     ref: str | None = None
     seq: int | None = None
@@ -226,9 +226,28 @@ def resolve_base(
                 ),
             )
 
+    if start is not None:
+        # Last resort: the reflog was expired or never covered the session.
+        # Committer dates, not checkout history: if HEAD moved to another
+        # branch since, this is the newest commit *on the current history*.
+        before = _git_ok(
+            repo, "rev-list", "-1", f"--before={int(start.timestamp())}", "HEAD"
+        )
+        if before and _commit_exists(repo, before):
+            return BaseCommit(
+                before, repo, "commit-before-start",
+                warning=(
+                    f"no snapshot at or before step {step}, and the git reflog does not "
+                    f"reach back to the session start; using the last commit on the "
+                    f"current HEAD history before the session started ({_short(before)}). "
+                    f"If the session ran on another branch this may be the wrong base. {tail}"
+                ),
+            )
+
     raise ForkError(
-        f"no snapshot at or before step {step}, and HEAD at session start cannot be "
-        f"determined (reflog does not reach back to the session start).\n{NO_BASE_HELP}"
+        f"no snapshot at or before step {step}, and no commit before the session "
+        f"start could be found (reflog does not reach back, and every commit on "
+        f"HEAD is newer).\n{NO_BASE_HELP}"
     )
 
 

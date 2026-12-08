@@ -500,3 +500,29 @@ def test_fork_does_not_run_checkout_hook(tmp_path: Path) -> None:
     result = runner.invoke(app, ["fork", sid, "4", "--dir", str(tmp_path / "fork")])
     assert result.exit_code == 0, result.output
     assert not marker.exists()
+
+
+def test_fork_falls_back_to_last_commit_before_start_when_reflog_gone(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path, date="2026-01-01T00:00:00Z")
+    base = git(repo, "rev-parse", "HEAD")
+    (repo / "greeting.txt").write_text("later\n", encoding="utf-8")
+    git(repo, "commit", "-qam", "after session start", env=_dated("2026-01-03T00:00:00Z"))
+    git(repo, "reflog", "expire", "--expire=now", "--all")
+    assert git(repo, "reflog") == ""
+    sid = import_claude(tmp_path, repo)  # session starts 2026-01-02
+
+    result = runner.invoke(app, ["fork", sid, "1", "--dir", str(tmp_path / "wt")])
+    assert result.exit_code == 0, result.output
+    assert "last commit" in result.output and "before the session started" in result.output
+    assert "NOT included" in result.output
+    assert git(tmp_path / "wt", "rev-parse", "HEAD") == base
+
+
+def test_fork_errors_when_every_commit_is_newer_than_session(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path, date="2026-01-05T00:00:00Z")
+    git(repo, "reflog", "expire", "--expire=now", "--all")
+    sid = import_claude(tmp_path, repo)  # session starts 2026-01-02
+    result = runner.invoke(app, ["fork", sid, "1", "--dir", str(tmp_path / "wt")])
+    assert result.exit_code == 1
+    assert "no commit before the session" in result.output
+    assert not (tmp_path / "wt").exists()
