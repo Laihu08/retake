@@ -25,10 +25,10 @@ Your original checkout stays untouched. Core commands need no GPU, API key, mode
 ## See it run
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/Laihu08/retake/main/docs/assets/retake-terminal.png" alt="Retake compares two synthetic snapshots, then forks step 2. The recovered file reads hello world; the original still reads HELLO!" width="90%">
+  <img src="https://raw.githubusercontent.com/Laihu08/retake/main/docs/assets/retake-demo.svg" alt="An agent broke the tests and said Done. retake explain names the file edit at step 7 as the likely cause, retake fork restores step 6 into a new worktree, and the tests pass there." width="100%">
 </p>
 
-Actual Retake terminal output from a disposable Git repository. [Read the transcript and reproduce the result](https://github.com/Laihu08/retake/blob/main/docs/demo.md).
+An agent broke the tests and reported "Done!". `retake explain` points at the edit that caused it, `retake fork` restores the last good step into a new worktree, and the tests pass there. Real CLI output on a synthetic session, excerpted. [Reproduce it](https://github.com/Laihu08/retake/blob/main/docs/demo.md).
 
 ---
 

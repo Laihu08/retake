@@ -4,6 +4,11 @@
 
 ### Added
 - `retake mcp`: an MCP server (stdio) with eight tools, so Claude Code, Codex, Cursor and other MCP clients can import, inspect, explain, diff and fork sessions. Install with `pipx install 'agent-retake[mcp]'`.
+- Animated README demo rendered from real CLI output (`tools/render_demo.py`).
+
+### Fixed
+- `retake explain` heuristic: when a check that changes no files (tests, a build) fails, blame the nearest earlier file edit instead of the check, unless the same check already passed after that edit. Previously "retake from" pointed just before the test run, so the fork restored the broken edit.
+- `retake fork --handoff` for Codex works when the repository commits its own `.retake/` directory (writes `.retake-handoff/`).
 
 ## 0.1.1 — 2026-12-08
 

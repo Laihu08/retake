@@ -474,31 +474,65 @@ def heuristic_verdict(steps: Sequence[Mapping[str, Any]]) -> Verdict:
     """Last tool result showing an error; the suspect is the call behind it.
 
     Agents usually recover from early errors; the one that ends the run is the
-    last error, so that is the better default suspect.
+    last error, so that is the better default suspect. When the failing call
+    is a check that changed no files (tests, a build), it only *revealed* the
+    problem: the nearest earlier file edit is the likelier cause, and retaking
+    just before the check would restore the broken edit. Then the edit is the
+    suspect, unless the same check already passed after that edit.
     """
     calls: dict[str, int] = {}
-    last: tuple[Mapping[str, Any], int] | None = None
+    call_text: dict[int, str] = {}
+    edits: list[int] = []  # tool_call steps that changed files, in order
+    passed_after: dict[str, int] = {}  # check text -> last idx it succeeded
+    last: tuple[Mapping[str, Any], int, int | None] | None = None
     for step in steps:
         kind = _get(step, "kind")
         tool_use_id = _get(step, "tool_use_id")
         idx = int(_get(step, "idx"))
-        if kind == "tool_call" and tool_use_id:
-            calls.setdefault(str(tool_use_id), idx)
+        if kind == "tool_call":
+            if tool_use_id:
+                calls.setdefault(str(tool_use_id), idx)
+            call_text[idx] = f"{_get(step, 'tool_name')}:{_get(step, 'summary')}"
+            if _files(_get(step, "files_touched")):
+                edits.append(idx)
+        call_idx = calls.get(str(tool_use_id)) if tool_use_id else None
+        if kind == "tool_result" and call_idx is not None and not step_is_error(step):
+            passed_after[call_text.get(call_idx, "")] = idx
         if not step_is_error(step):
             continue
-        call_idx = calls.get(str(tool_use_id)) if tool_use_id else None
-        last = (step, call_idx if call_idx is not None else idx)
+        suspect = call_idx if call_idx is not None else idx
+        cause = None
+        if call_idx is not None and call_idx not in edits:
+            earlier = [e for e in edits if e < call_idx]
+            text = call_text.get(call_idx, "")
+            if earlier and passed_after.get(text, -1) < earlier[-1]:
+                cause = earlier[-1]
+        last = (step, suspect, cause)
     if last is not None:
-        step, suspect = last
+        step, suspect, cause = last
         idx = int(_get(step, "idx"))
         tool = _get(step, "tool_name") or "a tool"
+        excerpt = error_excerpt(_get(step, "summary") or "", 240)
+        if cause is not None:
+            return Verdict(
+                suspect_step=cause,
+                confidence=0.35,
+                what_went_wrong=(
+                    f"Step {idx}: {tool} failed after the file edit at step {cause}, "
+                    f"which is the likely cause: {excerpt}"
+                ),
+                evidence_steps=sorted({cause, suspect, idx}),
+                suggested_fix=(
+                    f"Inspect the edit at step {cause}; retake from just before it "
+                    "with a prompt that addresses the error."
+                ),
+                retake_from_step=max(0, cause - 1),
+                source="heuristic",
+            )
         return Verdict(
             suspect_step=suspect,
             confidence=0.3,
-            what_went_wrong=(
-                f"Step {idx}: {tool} returned an error: "
-                f"{error_excerpt(_get(step, 'summary') or '', 240)}"
-            ),
+            what_went_wrong=f"Step {idx}: {tool} returned an error: {excerpt}",
             evidence_steps=sorted({suspect, idx}),
             suggested_fix=(
                 "Inspect the failing tool call and retake from just before it "
