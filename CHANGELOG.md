@@ -1,0 +1,18 @@
+# Changelog
+
+## 0.1.1 — 2026-12-08
+
+First release on PyPI: `pipx install agent-retake`.
+
+### Fixed
+- `retake explain` blames the **last** tool error instead of the first; agents usually recover from early errors.
+- Long tool results keep their head and tail, so a decisive last line (a usage-limit rejection, the final traceback line) is no longer cut off. Databases imported with 0.1.0 kept only the head: re-run `retake import`.
+- New error signals: `rejected`, `denied`, usage/rate limit, `quota`, `permission`, `timed out`.
+- Ollama `num_ctx` is sized from the evidence and capped at 32,768 tokens.
+- `retake snap record` never hangs on a hook stdin that is not closed (2 s deadline).
+- `retake log` and `retake snaps` show local time.
+- `retake fork` without snapshots falls back to the last commit before the session start when the git reflog no longer reaches it.
+
+## 0.1.0 — 2026-12-08
+
+Initial release: import Claude Code and Codex sessions, timeline, Git snapshots, `fork`, `diff`, `explain`.
