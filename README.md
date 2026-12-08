@@ -10,6 +10,7 @@
   <a href="#two-minute-setup">Setup</a> ·
   <a href="#see-it-run">Demo</a> ·
   <a href="#workflow">Workflow</a> ·
+  <a href="#use-it-from-your-agent-mcp">MCP</a> ·
   <a href="#advanced-commands">Advanced</a> ·
   <a href="#scope">Scope</a> ·
   <a href="LICENSE">MIT</a>
@@ -100,6 +101,36 @@ retake explain SESSION --heuristic --json   # offline, tentative failure lead
 Import is repeatable. Data lives in SQLite at `~/.retake/retake.db`. To change the directory, set `RETAKE_HOME`.
 
 An import provides the timeline, not historical file checkpoints. Capture is opt-in and starts when you enable it; without a matching snapshot a fork may fall back to historical Git HEAD. Conversation data is included only if you explicitly pass `--handoff`.
+
+---
+
+## Use it from your agent (MCP)
+
+Retake ships an [MCP](https://modelcontextprotocol.io) server, so Claude Code, Codex, Cursor or any MCP client can diagnose and recover a session for you. Install with the `mcp` extra and register `retake mcp`:
+
+```sh
+pipx install 'agent-retake[mcp]'          # or: uv tool install 'agent-retake[mcp]'
+
+claude mcp add retake -- retake mcp       # Claude Code
+codex mcp add retake -- retake mcp        # Codex
+```
+
+For other clients, add a stdio server with command `retake` and args `["mcp"]`.
+
+Then ask your agent, for example: *"My last session in this repo went wrong. Use retake to find where, and fork a worktree from the step before."*
+
+| Tool | What it does |
+| --- | --- |
+| `retake_import` | Index local Claude Code / Codex transcripts (or one file) |
+| `retake_list_sessions` | Find sessions, filtered by agent or project |
+| `retake_timeline` | Paged step timeline with error and snapshot flags |
+| `retake_show_step` | Full detail of one step |
+| `retake_snapshots` | Recorded Git checkpoints |
+| `retake_diff` | What changed between two steps |
+| `retake_explain` | Tentative failure lead and the step to retake from (offline by default) |
+| `retake_fork` | Restore a step's files into a new worktree; the original checkout is untouched |
+
+Everything runs locally. `retake_explain` uses a model only when asked, and only a loopback Ollama endpoint. Transcript text the tools return is untrusted data, and the server tells the agent so.
 
 ---
 

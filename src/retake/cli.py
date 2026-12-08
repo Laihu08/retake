@@ -653,3 +653,16 @@ def run_agent(
         raise typer.Exit(2) from exc
     if code:
         raise typer.Exit(code)
+
+
+@app.command("mcp")
+def mcp_command() -> None:
+    """Serve Retake's tools to a coding agent over MCP (stdio); needs the mcp extra."""
+    from retake.mcp_server import build_server
+
+    try:
+        server = build_server()
+    except RuntimeError as exc:
+        _error(str(exc))
+        raise typer.Exit(1) from exc
+    server.run("stdio")
