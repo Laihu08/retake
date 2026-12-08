@@ -1,8 +1,7 @@
-<p align="center">
-  <img src="https://raw.githubusercontent.com/Laihu08/retake/main/docs/assets/retake-banner.png" alt="A recovery worktree branches from an earlier Git checkpoint while the original workspace continues unchanged." width="100%">
-</p>
-
-<h1 align="center">Retake</h1>
+<h1 align="center">
+  <img src="docs/assets/retake-hero.png" width="900"
+       alt="Retake: pick up from the last good step. A recovery path branches from a checkpoint without changing the original timeline.">
+</h1>
 
 <p align="center"><strong>Recover the workspace. Keep the original intact.</strong></p>
 
@@ -247,6 +246,10 @@ To use it, add the containing `retake` folder to the skills directory your agent
 - **Compared with git-ai:** Retake is about session chronology and workspace recovery, not line attribution.
 - **Compared with an in-agent rewind:** Retake leaves the original checkout intact and creates a parallel worktree.
 - **Compared with a hosted tracing system:** Retake's core operation needs no service.
+
+## Project logo
+
+<a href="docs/assets/retake-logo.png"><img src="docs/assets/retake-logo.png" width="96" alt="Retake logo: a purple recovery path branches from the original timeline."></a>
 
 ## License
 
