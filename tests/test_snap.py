@@ -1119,3 +1119,27 @@ def test_time_column_is_local(monkeypatch: pytest.MonkeyPatch) -> None:
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+def test_read_stdin_keeps_multibyte_split_across_reads(monkeypatch: pytest.MonkeyPatch) -> None:
+    from retake import cli
+
+    payload = ("x" * 65535 + "é—✓").encode("utf-8")  # 'é' straddles the 64 KiB read
+    read_fd, write_fd = os.pipe()
+    reads = [payload[:65536], payload[65536:], b""]
+    real_read = os.read
+
+    def fake_read(fd: int, n: int) -> bytes:
+        return reads.pop(0) if fd == read_fd else real_read(fd, n)
+
+    monkeypatch.setattr(cli.select, "select", lambda r, w, x, t: (r, [], []))
+    try:
+        with os.fdopen(read_fd, "r") as stream:
+            monkeypatch.setattr(cli.sys, "stdin", stream)
+            monkeypatch.setattr(cli.os, "read", fake_read)
+            text = cli._read_stdin(1.0)
+            monkeypatch.undo()
+        assert text == payload.decode("utf-8")
+        assert reads == []
+    finally:
+        os.close(write_fd)

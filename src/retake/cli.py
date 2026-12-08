@@ -126,7 +126,10 @@ def _read_stdin(timeout: float) -> str:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             raise TimeoutError(f"no EOF on hook stdin within {timeout:g}s")
-        ready, _, _ = select.select([fd], [], [], remaining)
+        try:
+            ready, _, _ = select.select([fd], [], [], remaining)
+        except (OSError, ValueError):
+            return b"".join(chunks).decode("utf-8", errors="replace") + stream.read()
         if not ready:
             continue
         chunk = os.read(fd, 65536)
