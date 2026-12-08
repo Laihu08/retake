@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.2.0 — 2026-12-08
 
 ### Added
 - `retake mcp`: an MCP server (stdio) with eight tools, so Claude Code, Codex, Cursor and other MCP clients can import, inspect, explain, diff and fork sessions. Install with `pipx install 'agent-retake[mcp]'`.
@@ -12,7 +12,7 @@
 
 ## 0.1.1 — 2026-12-08
 
-First release on PyPI: `pipx install agent-retake`.
+PyPI packaging and release workflow (package name `agent-retake`).
 
 ### Fixed
 - `retake explain` blames the **last** tool error instead of the first; agents usually recover from early errors.
