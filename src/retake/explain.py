@@ -3,7 +3,7 @@
 Everything stays on the machine: the Ollama URL must be a loopback address
 unless the caller explicitly allows a remote one, HTTP proxies from the
 environment are ignored and redirects are refused. When the model is
-unavailable or keeps answering garbage, a deterministic heuristic (first tool
+unavailable or keeps answering garbage, a deterministic heuristic (last tool
 result that shows an error) is used instead.
 """
 
@@ -21,6 +21,8 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
 
+from retake.parsers import clip_head_tail
+
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 DEFAULT_MODEL = "qwen3:14b"
 DEFAULT_BUDGET_TOKENS = 12_000
@@ -29,9 +31,14 @@ STEP_CHARS = 300
 ERROR_CHARS = 1_500
 PROMPT_CHARS = 2_000
 HTTP_TIMEOUT = 600.0
-# Extra context window on top of the evidence budget for the system prompt
-# and the answer. Ollama's default num_ctx is small and silently truncates.
+# Extra context window on top of the evidence budget for the system prompt,
+# one retry turn and the answer. Ollama's default num_ctx is small and
+# silently truncates the prompt.
 CONTEXT_HEADROOM_TOKENS = 4_096
+# Upper bound for num_ctx: larger windows cost VRAM (KV cache) and exceed the
+# trained context of many local models. The evidence budget is shrunk to fit.
+MAX_NUM_CTX = 32_768
+CTX_CHARS_PER_TOKEN = 3
 # Lines kept before / after an error line when middle steps are elided.
 ERROR_CONTEXT_BEFORE = 2
 ERROR_CONTEXT_AFTER = 1
@@ -39,12 +46,19 @@ _MARKER_TOKENS = 16
 _PACK_KINDS = frozenset({"user", "assistant", "tool_call", "tool_result"})
 
 _ERROR_RES = (
-    re.compile(r"Traceback \(most recent call last\)"),
+    re.compile(r"\bTraceback\b"),
     re.compile(r"\bFAILED\b"),
     re.compile(r"(?i)\b\w*error:"),
     re.compile(r"<tool_use_error>"),
     re.compile(r"\bnpm ERR!"),
     re.compile(r"(?i)\bcommand not found\b"),
+    # Refusals and limits: the call never ran (e.g. Codex "usage limit").
+    re.compile(r"(?i)\b(?:rejected|denied)\b"),
+    re.compile(r"(?i)\b(?:usage|rate)[ _-]limit"),
+    re.compile(r"(?i)\bquota\b"),
+    re.compile(r"(?i)\bpermission\b"),
+    re.compile(r"(?i)\btimed out\b"),
+    re.compile(r"(?i)\bnon-?zero exit\b"),
 )
 _EXIT_CODE_RES = (
     re.compile(r"(?i)\bexit(?:ed with)?(?: status| code)\s*:?\s*(-?\d+)"),
@@ -101,20 +115,39 @@ def estimate_tokens(text: str) -> int:
     return math.ceil(len(text) / CHARS_PER_TOKEN)
 
 
-def is_error_text(text: str | None) -> bool:
-    """True when a tool result looks like a failure."""
-    if not text:
-        return False
-    if any(pattern.search(text) for pattern in _ERROR_RES):
-        return True
+def _error_matches(text: str) -> list[re.Match[str]]:
+    matches = [m for pattern in _ERROR_RES for m in pattern.finditer(text)]
     for pattern in _EXIT_CODE_RES:
         for match in pattern.finditer(text):
             try:
                 if int(match.group(1)) != 0:
-                    return True
+                    matches.append(match)
             except ValueError:
                 continue
-    return False
+    return matches
+
+
+def is_error_text(text: str | None) -> bool:
+    """True when a tool result looks like a failure."""
+    return bool(text) and bool(_error_matches(str(text)))
+
+
+def error_excerpt(text: str, limit: int) -> str:
+    """About ``limit`` chars around the LAST error signal in ``text``.
+
+    Long tool results (a patch echo) often end with the decisive line (a
+    rejection, the final traceback line), so the window favours the end.
+    """
+    text = " ".join(str(text).split())
+    if len(text) <= limit:
+        return text
+    matches = _error_matches(text)
+    if not matches:
+        return _clip_middle(text, limit)
+    last = max(matches, key=lambda m: m.start())
+    start = max(0, min(last.start() - limit // 4, len(text) - limit))
+    end = start + limit
+    return f"{'…' if start else ''}{text[start:end]}{'…' if end < len(text) else ''}"
 
 
 def _clip(text: str, limit: int) -> str:
@@ -123,18 +156,12 @@ def _clip(text: str, limit: int) -> str:
 
 
 def _clip_middle(text: str, limit: int) -> str:
-    """Clip long text keeping its head and tail.
+    """Clip long text keeping its head and (larger) tail.
 
-    Error output (tracebacks, compiler errors) carries the decisive line at the
-    end, so the middle is dropped rather than the tail.
+    Error output (tracebacks, rejections, exit status) carries the decisive
+    line at the end, so the middle is dropped rather than the tail.
     """
-    text = " ".join(str(text).split())
-    if len(text) <= limit:
-        return text
-    marker = f" …[{len(text) - limit} chars elided]… "
-    room = max(limit - len(marker), 2)
-    head = room // 2
-    return f"{text[:head]}{marker}{text[-(room - head):]}"
+    return clip_head_tail(" ".join(str(text).split()), limit)
 
 
 def _files(raw: Any) -> list[str]:
@@ -197,7 +224,12 @@ def _render_line(step: Mapping[str, Any], error: bool) -> str:
     if error:
         head += " !ERROR"
     raw = _get(step, "summary") or ""
-    summary = _clip_middle(raw, ERROR_CHARS) if error else _clip(raw, STEP_CHARS)
+    if error:
+        summary = _clip_middle(raw, ERROR_CHARS)
+    elif kind == "tool_result":
+        summary = _clip_middle(raw, STEP_CHARS)
+    else:
+        summary = _clip(raw, STEP_CHARS)
     return f"{head}: {summary}"
 
 
@@ -439,8 +471,13 @@ def parse_verdict(content: str, valid_steps: set[int]) -> Verdict:
 
 
 def heuristic_verdict(steps: Sequence[Mapping[str, Any]]) -> Verdict:
-    """First tool result showing an error; the suspect is the call behind it."""
+    """Last tool result showing an error; the suspect is the call behind it.
+
+    Agents usually recover from early errors; the one that ends the run is the
+    last error, so that is the better default suspect.
+    """
     calls: dict[str, int] = {}
+    last: tuple[Mapping[str, Any], int] | None = None
     for step in steps:
         kind = _get(step, "kind")
         tool_use_id = _get(step, "tool_use_id")
@@ -450,14 +487,17 @@ def heuristic_verdict(steps: Sequence[Mapping[str, Any]]) -> Verdict:
         if not step_is_error(step):
             continue
         call_idx = calls.get(str(tool_use_id)) if tool_use_id else None
-        suspect = call_idx if call_idx is not None else idx
+        last = (step, call_idx if call_idx is not None else idx)
+    if last is not None:
+        step, suspect = last
+        idx = int(_get(step, "idx"))
         tool = _get(step, "tool_name") or "a tool"
         return Verdict(
             suspect_step=suspect,
             confidence=0.3,
             what_went_wrong=(
                 f"Step {idx}: {tool} returned an error: "
-                f"{_clip(_get(step, 'summary') or '', 200)}"
+                f"{error_excerpt(_get(step, 'summary') or '', 240)}"
             ),
             evidence_steps=sorted({suspect, idx}),
             suggested_fix=(
@@ -658,6 +698,28 @@ def ask_model(
     return None, notes
 
 
+def max_budget_tokens() -> int:
+    """Largest evidence budget whose context_window() stays <= MAX_NUM_CTX."""
+    room = MAX_NUM_CTX - CONTEXT_HEADROOM_TOKENS - math.ceil(
+        len(SYSTEM_PROMPT) / CTX_CHARS_PER_TOKEN
+    )
+    # Budget is counted at CHARS_PER_TOKEN, the window at CTX_CHARS_PER_TOKEN.
+    return room * CTX_CHARS_PER_TOKEN // CHARS_PER_TOKEN - 1
+
+
+def context_window(pack: EvidencePack) -> int:
+    """num_ctx for a pack: prompt + headroom (system, retry, answer), capped.
+
+    Sized with a pessimistic 3 chars/token (code and JSON tokenize denser than
+    the 4 chars/token used for budgeting). explain_steps shrinks the budget
+    via max_budget_tokens(), so the cap never cuts into the prompt.
+    """
+    chars = len(pack.text) + len(SYSTEM_PROMPT)
+    needed = math.ceil(chars / CTX_CHARS_PER_TOKEN) + CONTEXT_HEADROOM_TOKENS
+    # Round up to a 1k multiple so similar sessions reuse the loaded context.
+    return min(MAX_NUM_CTX, -(-needed // 1024) * 1024)
+
+
 def explain_steps(
     session_id: str,
     agent: str,
@@ -669,13 +731,16 @@ def explain_steps(
     budget_tokens: int = DEFAULT_BUDGET_TOKENS,
     transport: Transport | None = None,
 ) -> ExplainResult:
+    # num_ctx must hold the pack plus the headroom and never exceed the cap,
+    # so an oversized budget is shrunk instead of overflowing the window.
+    budget_tokens = max(1, min(budget_tokens, max_budget_tokens()))
     pack = build_evidence_pack(steps, budget_tokens=budget_tokens, max_steps=max_steps)
     result = ExplainResult(session_id, agent, heuristic_verdict(steps), pack, model, url)
     if not pack.lines:
         result.notes.append("session has no steps to review; heuristic only.")
         return result
     client = OllamaClient(
-        url, model, num_ctx=budget_tokens + CONTEXT_HEADROOM_TOKENS, transport=transport
+        url, model, num_ctx=context_window(pack), transport=transport
     )
     valid_steps = {int(_get(step, "idx")) for step in steps}
     try:

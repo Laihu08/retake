@@ -163,7 +163,10 @@ Any exported Claude transcript is not removed by that command. Review it and del
 
 <br>
 
-**Heuristic mode.** `retake explain SESSION --heuristic` runs on the local CPU and uses no model and no network. It finds the first tool result that indicates a failure and offers a tentative lead, not a guaranteed root cause. Add `--json` for scriptable output.
+**Heuristic mode.** `retake explain SESSION --heuristic` runs on the local CPU and uses no model and no network. It finds the **last** tool result that indicates a failure (agents usually recover from early errors; the one that ends the run is the last) and offers a tentative lead, not a guaranteed root cause. Add `--json` for scriptable output.
+
+- **Error signals:** tracebacks, `Error:`, `FAILED`, non-zero exit codes, `command not found`, and refusals or limits (`rejected`, `denied`, `usage limit`, `rate limit`, `quota`, `permission`, `timed out`).
+- **Long results keep both ends.** Step summaries keep the head (~800 chars) and tail (~1,200 chars) with the middle elided, because the decisive line (a rejection, the last traceback line) is usually at the end. Databases imported with v0.1.0 kept only the head: re-run `retake import` (it is idempotent).
 
 **Ollama mode.** Without `--heuristic`, Retake tries [Ollama's chat API](https://docs.ollama.com/api/chat) on loopback. The default URL is `http://127.0.0.1:11434` and the default model is `qwen3:14b`. You can change them with these flags or environment variables:
 
@@ -179,6 +182,8 @@ Any exported Claude transcript is not removed by that command. Review it and del
 **Fallback.** If the model or service is unavailable, or it can't return a useful structured response, Retake reports why and falls back to the heuristic.
 
 **GPU.** GPU acceleration depends on Ollama and the model. GPU-free use is supported through `--heuristic`.
+
+**Context window.** The request's `num_ctx` is sized from the evidence pack (about 3 chars per token, plus room for the system prompt, one retry and the answer) and capped at 32,768 tokens; the evidence budget shrinks to fit.
 
 Treat model conclusions as suggestions to verify. Context caps can omit evidence. Always review the timeline and the worktree before acting.
 

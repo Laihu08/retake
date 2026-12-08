@@ -46,8 +46,30 @@ def _one_line(value: Any, *, limit: int = SUMMARY_LIMIT) -> str:
             text = json.dumps(value, ensure_ascii=False, sort_keys=True)
         except (TypeError, ValueError):
             text = str(value)
-    text = " ".join(text.split())
-    return f"{text[: limit - 1]}…" if len(text) > limit else text
+    return clip_head_tail(" ".join(text.split()), limit)
+
+
+def clip_head_tail(text: str, limit: int = SUMMARY_LIMIT, *, head_share: float = 0.4) -> str:
+    """Clip ``text`` to ``limit`` chars keeping its head and (larger) tail.
+
+    The decisive part of a long tool result (a rejection, the last traceback
+    line, the exit status) is usually at the end, so the middle is dropped.
+    With the default 2,000-char limit this keeps ~790 head + ~1,190 tail chars.
+    """
+    if len(text) <= limit:
+        return text
+    elided = len(text)
+    for _ in range(4):  # the marker's own length depends on the count's digits
+        marker = f" … [{elided} chars elided] … "
+        room = limit - len(marker)
+        if len(text) - room == elided:
+            break
+        elided = len(text) - room
+    if room < 2:
+        # Too small for head + marker + tail: keep the tail, it matters most.
+        return text[-limit:] if limit > 0 else ""
+    head = int(room * head_share)
+    return f"{text[:head]}{marker}{text[len(text) - (room - head):]}"
 
 
 def _read_jsonl(path: Path) -> list[tuple[int, dict[str, Any]]]:
