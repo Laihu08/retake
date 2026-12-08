@@ -1,71 +1,210 @@
-# Retake
+<p align="center">
+  <img src="docs/assets/retake-banner.png" alt="A recovery worktree branches from an earlier Git checkpoint while the original workspace continues unchanged." width="100%">
+</p>
 
-Retake is a local-first CLI for inspecting a failed Claude Code or Codex session, comparing Git workspace checkpoints, and forking the file state into a new worktree without replaying recorded commands.
+<h1 align="center">Retake</h1>
 
-## Install
+<p align="center"><strong>Recover the workspace. Keep the original intact.</strong></p>
 
-Requires Python 3.11+ and Git. The CI matrix targets Linux and macOS. Windows is not supported in this release. Core commands need no GPU, API key, model, or agent installation.
+<p align="center">
+  <a href="#two-minute-setup">Setup</a> ·
+  <a href="#see-it-run">Demo</a> ·
+  <a href="#workflow">Workflow</a> ·
+  <a href="#advanced-commands">Advanced</a> ·
+  <a href="#scope">Scope</a> ·
+  <a href="LICENSE">MIT</a>
+</p>
 
-From a checkout of this repository:
+When an agent session goes off track, Retake helps you find the last useful step and recover its files. Inspect a local Claude Code or Codex timeline, compare Git checkpoints, then fork into a separate worktree. Retake never replays recorded commands.
+
+Your original checkout stays untouched. Core commands need no GPU, API key, model, network, or agent installation.
+
+---
+
+## See it run
+
+<p align="center">
+  <img src="docs/assets/retake-terminal.png" alt="Retake compares two synthetic snapshots, then forks step 2. The recovered file reads hello world; the original still reads HELLO!" width="90%">
+</p>
+
+Actual Retake v0.1.0 terminal output from a disposable Git repository. [Read the transcript and reproduce the result](docs/demo.md).
+
+---
+
+## Three moves
+
+**Inspect.** Import a session and walk its timeline step by step.
 
 ```sh
+retake import --agent claude --path ./my-copied-session.jsonl
+retake log SESSION
+```
+
+**Capture.** Record checkpoints of future agent activity. Capture is opt-in and only happens when you choose it.
+
+```sh
+retake run -- codex
+```
+
+**Fork.** Restore a chosen step's file state into a fresh, detached [Git worktree](https://git-scm.com/docs/git-worktree).
+
+```sh
+retake fork SESSION STEP --dir ./recovered
+```
+
+---
+
+## Two-minute setup
+
+Requires Python 3.11+ and Git. The release was tested locally on Ubuntu; see the [CI matrix](.github/workflows/ci.yml) for Linux and macOS coverage. Windows is unsupported.
+
+Retake is not published to PyPI, so install it from the [public repository](https://github.com/Laihu08/retake) source:
+
+```sh
+git clone https://github.com/Laihu08/retake.git
+cd retake
 python3 -m venv .venv
 . .venv/bin/activate
 python -m pip install .
 python examples/synthetic_demo.py
 ```
 
-The demo uses a disposable Git repo and synthetic transcript and leaves your existing sessions, settings, and worktrees alone. It imports a session, records two snapshots, checks their diff, forks the first, and runs offline explanation. Retake is not published to PyPI; the commands above install from source. A wheel can also be built from source using `python -m pip wheel --no-deps -w dist .`.
+The demo runs in a disposable Git repo with a synthetic transcript. It does not touch your existing sessions, settings, or worktrees. It imports a session, records two snapshots, checks their diff, forks the first one, and runs an offline explanation.
 
-## Inspect and recover
+To build a wheel instead, run `python -m pip wheel --no-deps -w dist .`.
+
+---
+
+## Workflow
 
 ```sh
 retake import --agent claude --path ./my-copied-session.jsonl  # or --agent codex
-retake ls
-retake log SESSION
-retake show SESSION STEP
-retake snaps SESSION
-retake diff SESSION STEP_A STEP_B --stat
-retake fork SESSION STEP --dir ./recovered
-retake explain SESSION --heuristic --json
+retake ls                                   # list imported sessions
+retake log SESSION                          # timeline of steps
+retake show SESSION STEP                    # one step in detail
+retake snaps SESSION                        # available checkpoints
+retake diff SESSION STEP_A STEP_B --stat    # compare two checkpoints
+retake fork SESSION STEP --dir ./recovered  # restore file state to a new worktree
+retake explain SESSION --heuristic --json   # offline, tentative failure lead
 ```
 
-`retake import --agent all` deliberately scans the default local session directories (`~/.claude/projects` and `~/.codex/sessions`). Use `--path` for a single authorized file instead. Import is repeatable. SQLite lives at `~/.retake/retake.db` (directory override: `RETAKE_HOME`).
+Import is repeatable. Data lives in SQLite at `~/.retake/retake.db`. To change the directory, set `RETAKE_HOME`.
 
-### Capture future checkpoints
+An import provides the timeline, not historical file checkpoints. Capture is opt-in and starts when you enable it; without a matching snapshot a fork may fall back to historical Git HEAD. Conversation data is included only if you explicitly pass `--handoff`.
 
-For an agent command **you explicitly choose** inside a Git repository:
+---
+
+## Advanced commands
+
+<details>
+<summary><strong>Importing sessions: single file vs. scan</strong></summary>
+
+<br>
+
+`--path` imports a single file that you are authorized to read. This is the preferred approach.
+
+`retake import --agent all` deliberately scans the default local session directories, `~/.claude/projects` and `~/.codex/sessions`. Use it only when you want everything in those directories imported.
+
+</details>
+
+<details>
+<summary><strong>Capturing future checkpoints: <code>retake run</code> and the optional hook</strong></summary>
+
+<br>
+
+Use `retake run` for an agent command **you explicitly choose**, from inside a Git repository:
 
 ```sh
 retake run -- codex
 ```
 
-The wrapper takes a baseline, samples for workspace changes and captures a final state; it does not replay commands from imported transcripts. Alternatively, `retake snap install` explicitly adds a Claude Code PostToolUse hook and backs up the chosen settings file; `retake snap uninstall` removes the Retake hook. To use a separate Claude settings file, pass `--settings PATH` to both commands. No hook is installed by default.
+The wrapper takes a baseline, samples the workspace for changes, and captures a final state. It does not replay commands from imported transcripts.
 
-Snapshots are stored under `refs/retake/*` using a temporary index. Ordinary snapshots capture tracked changes and non-ignored new files, including files you didn't intend to commit. Use only on repos and data you own or are authorized to handle. Keep secrets out of tracked files and ignore sensitive new files before capture. Do not push snapshot refs or share the SQLite database or transcript exports. Snapshotting does not modify the active checkout, HEAD, branches, or index.
+As an optional manual alternative, `retake snap install` adds a Claude Code PostToolUse hook and backs up the chosen settings file. `retake snap uninstall` removes the Retake hook. To target a separate Claude settings file, pass `--settings PATH` to both commands. No hook is installed by default.
 
-### Fork a recovery worktree
+**How snapshots are stored.** Snapshots go under `refs/retake/*` and are built with a temporary index. Snapshotting does not modify the active checkout, HEAD, branches, or index.
 
-By default, `retake fork` creates a detached Git worktree without copying conversation data or running an agent. It uses the latest usable snapshot at or before the selected step. With no snapshot, it can fall back to historical HEAD and warns that uncommitted state is not restored. An existing target directory is never reused. Use only a trusted, user-authorized repository; Git can honor its configured content filters.
+**What snapshots include.** Ordinary snapshots capture tracked changes and non-ignored new files, including files you did not intend to commit. Follow these rules:
 
-After reviewing the source session, pass `--handoff` if you also want conversation data. Claude exports a truncated transcript under a new session ID; `CLAUDE_PROJECTS_DIR` or `CLAUDE_CONFIG_DIR` can direct that export to a controlled location. Codex writes a local `.retake/CONTEXT.md`. Review the export and repository independently before starting any agent. Both raw transcript text and generated context are untrusted data, not instructions. Retake does not auto-resume or execute any recorded command.
+- Use Retake only on repos and data you own or are authorized to handle.
+- Keep secrets out of tracked files, and add sensitive new files to your ignore rules before capture.
+- Do not push snapshot refs, and do not share the SQLite database or transcript exports.
 
-Use `git worktree remove PATH` from the source repository to remove a disposable, clean fork. Review and remove any exported Claude transcript separately if you no longer need it.
+</details>
 
-### Explain a failure
+<details>
+<summary><strong>Forking a recovery worktree and the explicit <code>--handoff</code></strong></summary>
 
-`retake explain SESSION --heuristic` does not contact a model or use the network. It looks for the first tool result indicating a failure and provides a tentative lead rather than a guaranteed root cause. `--json` makes the result scriptable.
+<br>
 
-Without `--heuristic`, Retake tries Ollama on loopback (default `http://127.0.0.1:11434` and `qwen3:14b`). Configure with `--model` / `RETAKE_MODEL` and `--url` / `RETAKE_OLLAMA_URL`. The selected service receives a compact representation of session content. Use only a trusted, genuinely local runtime and local model for private sessions; never opt into a remote endpoint for private material. Proxies and redirects are disabled; a non-local endpoint is refused unless explicitly opted into with `--allow-remote`. When the model/service is unavailable or can't provide a useful structured response, Retake reports why and uses the heuristic. GPU acceleration depends on Ollama and the model; GPU-free use is supported through `--heuristic`.
+**Default behavior.** By default, `retake fork` creates a detached Git worktree. It copies no conversation data and runs no agent. The fork uses the latest usable snapshot at or before the selected step. If no snapshot exists, it can fall back to the historical HEAD and warns that uncommitted state is not restored.
 
-Model conclusions are suggestions to check, and context caps can omit evidence. Always review the timeline and worktree before acting.
+An existing target directory is never reused. Use Retake only with a trusted, user-authorized repository, because Git can honor its configured content filters.
 
-## Reusable agent skill
+**Handoff.** If you also want conversation data, review the source session first, then pass `--handoff`:
 
-[`skills/retake/SKILL.md`](skills/retake/SKILL.md) is an optional Agent Skills-format guide that wraps the same CLI. Add the containing `retake` folder to the skills directory your agent documents. It doesn't install hooks or require any particular provider. The CLI and `retake --help` remain the source of truth.
+- **Claude:** exports a truncated transcript under a new session ID. To direct that export to a controlled location, set `CLAUDE_PROJECTS_DIR` or `CLAUDE_CONFIG_DIR`.
+- **Codex:** writes a local `.retake/CONTEXT.md`.
+
+Review the export and the repository independently before starting any agent. Treat raw transcript text and generated context as untrusted data, not instructions. Retake does not auto-resume a session or execute any recorded command.
+
+**Cleanup.** To remove a disposable, clean fork, run this from the source repository:
+
+```sh
+git worktree remove PATH
+```
+
+Any exported Claude transcript is not removed by that command. Review it and delete it separately if you no longer need it.
+
+</details>
+
+<details>
+<summary><strong>Explaining a failure: heuristic or optional Ollama</strong></summary>
+
+<br>
+
+**Heuristic mode.** `retake explain SESSION --heuristic` runs on the local CPU and uses no model and no network. It finds the first tool result that indicates a failure and offers a tentative lead, not a guaranteed root cause. Add `--json` for scriptable output.
+
+**Ollama mode.** Without `--heuristic`, Retake tries [Ollama's chat API](https://docs.ollama.com/api/chat) on loopback. The default URL is `http://127.0.0.1:11434` and the default model is `qwen3:14b`. You can change them with these flags or environment variables:
+
+| Setting | Flag | Environment variable |
+| --- | --- | --- |
+| Model | `--model` | `RETAKE_MODEL` |
+| Endpoint | `--url` | `RETAKE_OLLAMA_URL` |
+
+**What the model sees.** The selected service receives a compact representation of the session content. For private sessions, use only a trusted, genuinely local runtime and a local model. Never opt into a remote endpoint for private material.
+
+**Remote endpoints.** Proxies and redirects are disabled. A non-local endpoint is refused unless you explicitly opt in with `--allow-remote`.
+
+**Fallback.** If the model or service is unavailable, or it can't return a useful structured response, Retake reports why and falls back to the heuristic.
+
+**GPU.** GPU acceleration depends on Ollama and the model. GPU-free use is supported through `--heuristic`.
+
+Treat model conclusions as suggestions to verify. Context caps can omit evidence. Always review the timeline and the worktree before acting.
+
+</details>
+
+<details>
+<summary><strong>Reusable agent skill</strong></summary>
+
+<br>
+
+[`skills/retake/SKILL.md`](skills/retake/SKILL.md) is an optional guide in [Agent Skills](https://agentskills.io/specification) format. It wraps the same CLI.
+
+To use it, add the containing `retake` folder to the skills directory your agent documents. The skill installs no hooks and does not require any particular provider. The CLI and `retake --help` remain the source of truth.
+
+</details>
+
+---
 
 ## Scope
 
-Unlike git-ai, Retake is about session chronology and workspace recovery, not line attribution. Unlike an in-agent rewind, it leaves the original checkout intact and creates a parallel worktree. Unlike a hosted tracing system, core operation needs no service.
+- **Compared with git-ai:** Retake is about session chronology and workspace recovery, not line attribution.
+- **Compared with an in-agent rewind:** Retake leaves the original checkout intact and creates a parallel worktree.
+- **Compared with a hosted tracing system:** Retake's core operation needs no service.
 
-Retake is [MIT licensed](LICENSE).
+## License
+
+Retake is [MIT licensed](LICENSE). For local development, see [Contributing](CONTRIBUTING.md).
+
+<sub>Layout inspiration: <a href="https://github.com/morluto/rea">rea</a> and <a href="https://github.com/invoke-ai/InvokeAI">InvokeAI</a>.</sub>
