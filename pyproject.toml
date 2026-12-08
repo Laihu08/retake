@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "MIT"
 license-files = ["LICENSE"]
-keywords = ["claude-code", "codex", "ai-agents", "git", "worktree", "rewind", "cli"]
+keywords = ["claude-code", "codex", "mcp", "ai-agents", "git", "worktree", "rewind", "cli"]
 classifiers = [
   "Development Status :: 3 - Alpha",
   "Environment :: Console",
@@ -29,8 +29,12 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+mcp = [
+  "mcp>=2.0,<3",
+]
 dev = [
   "pytest>=8.0",
+  "mcp>=2.0,<3",
 ]
 
 [project.urls]
