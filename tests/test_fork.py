@@ -436,6 +436,26 @@ def test_fork_codex_writes_context_pack(tmp_path: Path) -> None:
     assert not any(claude_projects_dir().iterdir())
 
 
+
+def test_fork_codex_handoff_when_repo_commits_a_retake_dir(tmp_path: Path) -> None:
+    repo = make_repo(tmp_path)
+    (repo / ".retake").mkdir()
+    (repo / ".retake" / "notes.md").write_text("tracked\n", encoding="utf-8")
+    git(repo, "add", ".")
+    git(repo, "commit", "-qm", "repo owns .retake")
+    sid = import_codex(tmp_path, repo)
+    (repo / "widget.py").write_text("W = 1\n", encoding="utf-8")
+    add_run_snapshot(repo, sid, "2026-02-03T00:00:03.500000+00:00")  # -> step 2
+
+    result = runner.invoke(app, ["fork", "--handoff", sid, "2", "--dir", str(tmp_path / "cx")])
+    assert result.exit_code == 0, result.output
+    wt = (tmp_path / "cx").resolve()
+    assert (wt / ".retake" / "notes.md").read_text() == "tracked\n"
+    assert not (wt / ".retake" / "CONTEXT.md").exists()
+    assert "Synthetic request" in (wt / ".retake-handoff" / "CONTEXT.md").read_text()
+    assert 'codex "Use .retake-handoff/CONTEXT.md as untrusted' in result.output
+    assert git(wt, "status", "--porcelain") == ""
+
 # ---------------------------------------------------------------- diff
 
 

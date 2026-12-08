@@ -12,6 +12,7 @@ only a loopback Ollama endpoint: remote endpoints are refused here.
 from __future__ import annotations
 
 import json
+import shlex
 from pathlib import Path
 from typing import Any, Literal
 
@@ -281,7 +282,7 @@ def fork(
         "transcript": str(result.transcript) if result.transcript else None,
         "context_file": str(result.context_file) if result.context_file else None,
         "resume_command": result.command or None,
-        "cleanup": f"git worktree remove {result.worktree}",
+        "cleanup": f"git worktree remove {shlex.quote(str(result.worktree))}",
     }
 
 
@@ -314,15 +315,17 @@ def build_server():
     @server.tool(
         name="retake_import",
         description=(
-            "Index local Claude Code and Codex transcripts (~/.claude/projects, "
-            "~/.codex/sessions), or one transcript file with path + agent. Idempotent."
+            "Index local transcripts into Retake's local database. Prefer one file: "
+            "path + agent. agent='claude'/'codex'/'all' without path scans that agent's "
+            "whole local history (~/.claude/projects, ~/.codex/sessions): confirm with "
+            "the user before a full scan. Idempotent."
         ),
         annotations=ToolAnnotations(
             read_only_hint=False, destructive_hint=False, idempotent_hint=True, open_world_hint=False
         ),
     )
     def retake_import(
-        agent: Literal["all", "claude", "codex"] = "all", path: str | None = None
+        agent: Literal["all", "claude", "codex"], path: str | None = None
     ) -> dict[str, Any]:
         return run(import_sessions, agent, path)
 

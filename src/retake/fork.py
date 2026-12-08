@@ -625,7 +625,11 @@ def fork_session(
         result.transcript = transcript
         result.command = f"cd {shlex.quote(str(new_cwd))} && claude --resume {new_id}"
     else:
+        # Never write into a directory that came from the repository (or a
+        # symlink): if `.retake` is part of the checkout, use a fresh name.
         context_dir = new_cwd / ".retake"
+        if context_dir.exists() or context_dir.is_symlink():
+            context_dir = new_cwd / ".retake-handoff"
         try:
             context_dir.mkdir(mode=0o700)
             # Self-ignoring dir: keeps `git status` in the fork clean without
@@ -637,11 +641,13 @@ def fork_session(
             )
         except OSError as exc:
             raise ForkError(
-                f"worktree created at {worktree}, but writing .retake/CONTEXT.md failed: {exc}"
+                f"worktree created at {worktree}, but writing {context_dir.name}/CONTEXT.md "
+                f"failed: {exc}"
             ) from exc
         result.context_file = context_file
         # CODEX_PROMPT is a constant with no shell-special characters.
-        result.command = f'cd {shlex.quote(str(new_cwd))} && codex "{CODEX_PROMPT}"'
+        prompt = CODEX_PROMPT.replace(".retake/", f"{context_dir.name}/")
+        result.command = f'cd {shlex.quote(str(new_cwd))} && codex "{prompt}"'
     return result
 
 
