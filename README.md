@@ -1,6 +1,5 @@
 <h1 align="center">
-  <img src="docs/assets/retake-hero.png" width="900"
-       alt="Retake: pick up from the last good step. A recovery path branches from a checkpoint without changing the original timeline.">
+  <img src="docs/assets/project-banner.svg" width="880" alt="Retake: Recover a coding session without overwriting your work">
 </h1>
 
 <p align="center"><strong>Recover the workspace. Keep the original intact.</strong></p>
