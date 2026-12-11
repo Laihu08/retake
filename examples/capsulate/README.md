@@ -63,7 +63,8 @@ cap pricing; cap billing balance                        # check the rate first
 cap launch -t ubuntu-22.04-desktop -s 1c2g --wait       # note the computer id: VM=sess-...
 
 # The image has Python 3.10 and Retake needs 3.11+, so install it with uv.
-# `cap exec` stops after about 2 minutes, so run the install in the background and wait for it.
+# `cap exec` currently stops waiting after about 2 minutes, even with `--timeout` (a known bug),
+# so run the install in the background and poll for it.
 cap exec $VM -- bash -lc 'nohup bash -c "python3 -m pip install --user -q uv && ~/.local/bin/uv tool install --python 3.12 agent-retake" > /tmp/install.log 2>&1 &'
 
 cap exec $VM -- bash -lc 'mkdir -p ~/ex/shop/steps'
@@ -97,7 +98,7 @@ cap snapshot delete $VM $CP
 cap ls                                                  # (none)
 ```
 
-Other tips: the desktop runs on display `:1`, so use `DISPLAY=:1` to open a window you want to capture with `cap shot`. `cap checkpoint` may show a size of `0 B` right after capture; in our run the rollback still restored everything.
+Other tips: the desktop runs on display `:1`, so use `DISPLAY=:1` to open a window you want to capture with `cap shot`. `cap checkpoint` may show a size of `0 B`; Capsulate confirmed this is a display bug, and in our run the rollback still restored everything. `cap billing balance` moves in whole credits, so a short run may not change it; each running capsule's cost is on the Capsules page in the app.
 
 ## What we saw on a real Capsulate computer
 
