@@ -81,6 +81,8 @@ The demo runs in a disposable Git repo with a synthetic transcript. It does not 
 
 To build a wheel instead, run `python -m pip wheel --no-deps -w dist .`.
 
+**Code undo vs machine undo:** [`examples/capsulate/`](examples/capsulate/) runs a long simulated agent task (three good steps, then one bad edit) and compares a Retake fork with a [Capsulate](https://capsulate.dev) VM rollback, and shows how to use both. It runs locally with `examples/capsulate/demo.sh selftest`.
+
 ---
 
 ## Workflow
