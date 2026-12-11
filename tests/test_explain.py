@@ -856,3 +856,40 @@ def test_heuristic_check_without_any_edit_blames_check() -> None:
     steps = _flow(("check", "c1"), ("fail", "c1"))
     verdict = explain.heuristic_verdict(steps)
     assert verdict.suspect_step == 0 and verdict.retake_from_step == 0
+
+
+def _with_outside_write(steps: list[dict[str, Any]], at: int, target: str) -> list[dict[str, Any]]:
+    """Insert a Bash call + ok result that only writes `target`, before step `at`."""
+    extra = [
+        {"idx": 0, "kind": "tool_call", "tool_name": "Bash", "tool_use_id": "o1",
+         "summary": f'{{"command": "echo note > {target}"}}', "files_touched": json.dumps([target])},
+        {"idx": 0, "kind": "tool_result", "tool_name": None, "tool_use_id": "o1",
+         "summary": "ok", "files_touched": "[]"},
+    ]
+    out = steps[:at] + extra + steps[at:]
+    for idx, row in enumerate(out):
+        row["idx"] = idx
+    return out
+
+
+@pytest.mark.parametrize("target", ["~/shop-settings.txt", "../../tmp/notes.txt", "..", "$HOME/x.txt"])
+def test_heuristic_ignores_writes_outside_the_project(target: str) -> None:
+    # Issue #8: a shell write outside the project sat between the bad edit and the
+    # failing test run, and the heuristic blamed it instead of the edit.
+    steps = _flow(("check", "c0"), ("ok", "c0"), ("edit", "e1"), ("ok", "e1"),
+                  ("check", "c1"), ("fail", "c1"))
+    steps = _with_outside_write(steps, 4, target)
+    verdict = explain.heuristic_verdict(steps)
+    assert verdict.suspect_step == 2
+    assert verdict.retake_from_step == 1
+    assert "after the file edit at step 2" in verdict.what_went_wrong
+
+
+@pytest.mark.parametrize("target", ["notes.txt", "sub/../notes.txt.bak", "/abs/unknown-cwd.txt"])
+def test_heuristic_still_counts_writes_inside_the_project(target: str) -> None:
+    steps = _flow(("check", "c0"), ("ok", "c0"), ("edit", "e1"), ("ok", "e1"),
+                  ("check", "c1"), ("fail", "c1"))
+    steps = _with_outside_write(steps, 4, target)
+    verdict = explain.heuristic_verdict(steps)
+    assert verdict.suspect_step == 4  # the later shell write is the nearest edit
+    assert verdict.retake_from_step == 3

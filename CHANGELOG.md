@@ -5,6 +5,9 @@
 ### Added
 - `examples/capsulate/`: code undo (Retake fork) vs machine undo (Capsulate rollback) on a long simulated agent task, with a self-test run in CI and the results of a real Capsulate run.
 
+### Fixed
+- `retake explain` heuristic: a call that only writes outside the project (`echo ... > ~/notes.txt`, `../`, `$HOME/...`) no longer counts as "the file edit" behind a failing check, so the real code edit is blamed and "retake from" points before it (#8).
+
 ## 0.2.0 — 2026-12-08
 
 ### Added
