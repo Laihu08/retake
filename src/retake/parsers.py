@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import posixpath
 import re
 import shlex
@@ -306,7 +307,14 @@ def _sed_targets(args: list[str]) -> list[str]:
 def _normalise_path(path: str, session_cwd: str) -> str:
     normalised = posixpath.normpath(path)
     if session_cwd and posixpath.isabs(normalised):
-        return posixpath.relpath(normalised, session_cwd)
+        relative = posixpath.relpath(normalised, session_cwd)
+        if relative == ".." or relative.startswith("../"):
+            # The session cwd is stored resolved; the agent may have used a
+            # symlinked spelling of it (macOS: /var -> /private/var).
+            real = posixpath.relpath(os.path.realpath(normalised), session_cwd)
+            if real != ".." and not real.startswith("../"):
+                return real
+        return relative
     return normalised
 
 

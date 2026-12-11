@@ -893,3 +893,21 @@ def test_heuristic_still_counts_writes_inside_the_project(target: str) -> None:
     verdict = explain.heuristic_verdict(steps)
     assert verdict.suspect_step == 4  # the later shell write is the nearest edit
     assert verdict.retake_from_step == 3
+
+
+def test_paths_through_a_symlinked_cwd_stay_inside_the_project(tmp_path: Path) -> None:
+    # macOS: the session cwd is stored resolved (/private/var/...) while the agent
+    # writes through the symlink (/var/...). Those files are inside the project.
+    from retake.parsers import files_touched
+
+    real = tmp_path / "real"
+    (real / "proj").mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(real)
+    cwd = str((real / "proj").resolve())
+    via_link = str(link / "proj" / "app.py")
+    assert files_touched("Write", {"file_path": via_link}, cwd=cwd) == ["app.py"]
+    assert files_touched("Bash", {"command": f"echo x > {via_link}"}, cwd=cwd) == ["app.py"]
+    outside = str(link / "elsewhere.txt")
+    [recorded] = files_touched("Write", {"file_path": outside}, cwd=cwd)
+    assert recorded.startswith("../")  # still outside, so the heuristic skips it
