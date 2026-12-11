@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `examples/capsulate/`: code undo (Retake fork) vs machine undo (Capsulate rollback) on a long simulated agent task, with a self-test run in CI and the results of a real Capsulate run.
+
 ## 0.2.0 — 2026-12-08
 
 ### Added
