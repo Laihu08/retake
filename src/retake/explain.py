@@ -177,6 +177,19 @@ def _files(raw: Any) -> list[str]:
     return []
 
 
+def _inside_project(path: str) -> bool:
+    """False for a recorded path that is clearly outside the session directory.
+
+    Paths are stored relative to the session cwd, so ``..`` escapes it; ``~`` and
+    ``$VAR`` targets are never resolved and point elsewhere. Absolute paths stay
+    absolute only when the cwd is unknown, so they are given the benefit of the
+    doubt.
+    """
+    if path.startswith(("~", "$")):
+        return False
+    return path != ".." and not path.startswith("../")
+
+
 def _get(step: Mapping[str, Any], key: str) -> Any:
     try:
         return step[key]
@@ -478,7 +491,9 @@ def heuristic_verdict(steps: Sequence[Mapping[str, Any]]) -> Verdict:
     is a check that changed no files (tests, a build), it only *revealed* the
     problem: the nearest earlier file edit is the likelier cause, and retaking
     just before the check would restore the broken edit. Then the edit is the
-    suspect, unless the same check already passed after that edit.
+    suspect, unless the same check already passed after that edit. A call that
+    only wrote outside the project (``echo ... > ~/notes.txt``) cannot have
+    broken the project, so it does not count as an edit.
     """
     calls: dict[str, int] = {}
     call_text: dict[int, str] = {}
@@ -493,7 +508,7 @@ def heuristic_verdict(steps: Sequence[Mapping[str, Any]]) -> Verdict:
             if tool_use_id:
                 calls.setdefault(str(tool_use_id), idx)
             call_text[idx] = f"{_get(step, 'tool_name')}:{_get(step, 'summary')}"
-            if _files(_get(step, "files_touched")):
+            if any(_inside_project(path) for path in _files(_get(step, "files_touched"))):
                 edits.append(idx)
         call_idx = calls.get(str(tool_use_id)) if tool_use_id else None
         if kind == "tool_result" and call_idx is not None and not step_is_error(step):
