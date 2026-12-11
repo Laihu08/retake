@@ -20,6 +20,14 @@ Your original checkout stays untouched. Core commands need no GPU, API key, mode
 
 ---
 
+## Watch the intro
+
+https://github.com/user-attachments/assets/b328bdd0-e356-4265-bf40-aadbd6699726
+
+A one-minute animated intro: an agent says "Done!" after breaking the tests, and Retake brings back the last good step. Turn the sound on.
+
+---
+
 ## See it run
 
 <p align="center">

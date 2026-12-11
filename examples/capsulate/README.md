@@ -12,6 +12,12 @@ A coding agent works through a long task. Three steps go well, then one step bre
 | Files outside the project (settings, packages) | restored | **not touched** | restored |
 | Something that already left the computer (a `git push`, an API call, a sent email) | not undone | not undone | not undone |
 
+## Watch the explainer
+
+https://github.com/user-attachments/assets/d5938224-a015-4bc4-bc3c-87accb258389
+
+A 100-second animated explainer of this example: what Capsulate is, what goes wrong in a long agent task, what a rollback and a Retake fork each keep, and why you can use both. Turn the sound on. The ending screens are real screenshots from the Capsulate run below.
+
 **Rule of thumb:** if the machine is messed up, roll it back. If the code broke halfway through, retake it. For a long unattended run, take a checkpoint first so you can do both.
 
 ## The story
