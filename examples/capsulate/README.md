@@ -52,7 +52,7 @@ By default it works in `$TMPDIR/retake-capsulate-demo` and writes `~/shop-settin
 
 `recover` picks the step to fork from the `retake log` timeline: the last code edit (the `Edit` call, step 23) minus two gives step 21, the last green test result. `retake diff <session> 21 23` shows the single broken line. The tests in the recovered folder prove the choice: all four pass.
 
-> **Fixed after Retake 0.2.0:** in 0.2.0, `retake explain --heuristic` blamed step 25 (the shell command that wrote the settings file outside the project) instead of the code edit at step 23, and suggested forking step 24, which already contains the broken code ([#8](https://github.com/Laihu08/retake/issues/8)). The next release ignores writes outside the project, so the hint blames step 23 and suggests step 22. The script still checks the hint against the timeline, so it gives the same result with either version.
+> **Fixed in Retake 0.2.1:** in 0.2.0, `retake explain --heuristic` blamed step 25 (the shell command that wrote the settings file outside the project) instead of the code edit at step 23, and suggested forking step 24, which already contains the broken code ([#8](https://github.com/Laihu08/retake/issues/8)). Retake 0.2.1 ignores writes outside the project, so the hint blames step 23 and suggests step 22. The script still checks the hint against the timeline, so it gives the same result with either version.
 
 ## Run it on a Capsulate computer
 
